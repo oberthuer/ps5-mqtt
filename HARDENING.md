@@ -153,3 +153,28 @@ the job. Record both step outcomes and retain available allowlisted
 reports and checksums even if a diagnostic step fails. A missing report
 is not a clean scan. Runtime resolution remains dynamic, so the new
 baseline need not match run #4 byte for byte.
+
+## Hardening patch 3b.1: supported Home Assistant base
+
+Switch the shared add-on Dockerfile, build manifest and diagnostic
+workflow to the official multi-architecture Home Assistant base
+`ghcr.io/home-assistant/base:3.24`. BuildKit selects the requested
+Linux platform (amd64 or arm64). The diagnostic workflow resolves
+the multi-arch index digest before building and records it as evidence;
+the tag is not yet permanently pinned in source.
+
+The JavaScript package manifests, workspace lockfile, NPM installation
+commands and application code are intentionally unchanged. The Node.js
+minimum version constraint is unchanged as well; the actual Node.js,
+npm, OS package and helper binary versions may change with the base.
+Dynamic NPM resolution can also introduce unrelated package changes.
+Compare the new SBOM, audit and Trivy reports against run #5 before
+attributing any observed change to the base alone.
+
+The target is a locally operated Home Assistant application, not an
+internet-facing service. Assess residual findings in that context,
+including local-network access and credential protection. A successful
+diagnostic build is not a deployment authorization or proof of
+runtime reachability. No image publication, release, or installation
+is included. The standalone Dockerfile is outside this HA-specific
+patch and remains unchanged.

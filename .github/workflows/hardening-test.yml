@@ -25,10 +25,8 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            ha_arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
-            ha_arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -73,10 +71,9 @@ jobs:
         id: oci
         env:
           ARCH: ${{ matrix.arch }}
-          HA_ARCH: ${{ matrix.ha_arch }}
         run: |
           set -euo pipefail
-          base="ghcr.io/home-assistant/$HA_ARCH-base:3.21"
+          base="ghcr.io/home-assistant/base:3.24"
           inspection=$(docker buildx imagetools inspect "$base")
           digest=$(awk '/^Digest:/ {print $2; exit}' <<< "$inspection")
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
