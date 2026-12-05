@@ -107,3 +107,33 @@ OS packages, BuildKit and its SBOM generator at build time. The base
 digest is resolved per run, not pinned in source. Review and pin these
 inputs, scan the image/SBOM, and assess logs, MQTT ACLs and web exposure
 before production. No functional PS5 test is part of this workflow.
+
+## Hardening patch 3a: security evidence baseline
+
+This diagnostic build intentionally leaves the Dockerfile and runtime
+dependency resolution unchanged. Findings describe this new build, not
+necessarily the historical build #3. The OCI checker additionally
+validates each selected platform blob and exports the unsigned in-toto
+SBOM/provenance statements, SPDX predicate and image identity. A private
+OCI layout contains just the verified platform image.
+
+The diagnostic script imports that layout into the runner's local
+Docker daemon via Skopeo, checks the config digest and architecture,
+and runs only npm with a read-only filesystem, no extra capabilities,
+no host mounts and a temporary cache. Inventory runs without network;
+the audit alone uses the runner network to contact the public npm
+registry. Global dependencies are inventoried separately; npm audit
+does not cover the global install. Trivy scans the exact verified OCI
+manifest, including OS and application dependencies. Trivy 0.77.0
+release archives are pinned by SHA256 per architecture; scanner DB
+updates and runner/Skopeo versions are still dynamic. Findings are
+diagnostic, not release gates; invalid scan/audit output fails the job.
+
+Only explicitly listed JSON/text evidence and its checksums are
+uploaded for 90 days. No OCI archives, layer blobs, Docker images or
+credentials are uploaded. BuildKit minimal provenance is unsigned;
+the public repository build uses no real MQTT or PSN secrets. Do not
+add secrets to these diagnostics. The evidence upload may be partial
+on failure; check job status and diagnostic status before interpreting
+a missing report as a clean scan. Runtime pinning and remediation are
+separate patches; no deployment is authorized by a successful build.

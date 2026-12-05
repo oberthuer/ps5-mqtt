@@ -93,7 +93,11 @@ jobs:
             --provenance=mode=min --sbom=true \
             --metadata-file "$RUNNER_TEMP/build-metadata.json" \
             add-ons/ps5-mqtt
-          python3 scripts/check-hardening-oci.py "$RUNNER_TEMP/hardening.oci.tar" "$ARCH" "$GITHUB_SHA"
+          report="$RUNNER_TEMP/security-evidence"
+          mkdir -p "$report"
+          python3 scripts/check-hardening-oci.py "$RUNNER_TEMP/hardening.oci.tar" "$ARCH" "$GITHUB_SHA" "$report" "$RUNNER_TEMP/verified-oci"
+          printf "%s\\n" "$base@$digest" > "$report/base-image.txt"
+          sha256sum "$RUNNER_TEMP/hardening.oci.tar" | cut -d " " -f 1 > "$report/oci-archive-sha256.txt"
           {
             echo "### Hardening test build ($ARCH)"
             echo "Source: $GITHUB_SHA"
@@ -102,3 +106,40 @@ jobs:
             sha256sum "$RUNNER_TEMP/hardening.oci.tar"
             echo "No image published; attestations are unsigned."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Runtime SCA and local container scan
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash scripts/collect-security-evidence.sh "$RUNNER_TEMP/security-evidence" "$RUNNER_TEMP/verified-oci" "$ARCH" "$RUNNER_TEMP/security-diagnostics"
+
+      - name: Checksum security evidence
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/security-evidence" ]; then
+            cd "$RUNNER_TEMP/security-evidence"
+            find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+          fi
+
+      - name: Upload reports only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: security-evidence-${{ matrix.arch }}
+          retention-days: 90
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/security-evidence/sbom.spdx.json
+            ${{ runner.temp }}/security-evidence/sbom.intoto.json
+            ${{ runner.temp }}/security-evidence/provenance.intoto.json
+            ${{ runner.temp }}/security-evidence/image-identity.json
+            ${{ runner.temp }}/security-evidence/base-image.txt
+            ${{ runner.temp }}/security-evidence/oci-archive-sha256.txt
+            ${{ runner.temp }}/security-evidence/npm-audit.json
+            ${{ runner.temp }}/security-evidence/npm-tree.json
+            ${{ runner.temp }}/security-evidence/npm-global-tree.json
+            ${{ runner.temp }}/security-evidence/trivy.json
+            ${{ runner.temp }}/security-evidence/trivy-version.txt
+            ${{ runner.temp }}/security-evidence/skopeo-version.txt
+            ${{ runner.temp }}/security-evidence/diagnostic-status.txt
+            ${{ runner.temp }}/security-evidence/SHA256SUMS
