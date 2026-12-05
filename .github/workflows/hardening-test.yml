@@ -70,6 +70,7 @@ jobs:
           cp -R ps5-mqtt/server/.packaged add-ons/ps5-mqtt/ps5-mqtt/server/.packaged
 
       - name: Build local OCI archive, never push
+        id: oci
         env:
           ARCH: ${{ matrix.arch }}
           HA_ARCH: ${{ matrix.ha_arch }}
@@ -89,7 +90,7 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.version=1.9.4-test-$GITHUB_SHA" \
             --tag "local/ps5-mqtt-hardened:1.9.4-test-$GITHUB_SHA" \
-            --output "type=oci,dest=$RUNNER_TEMP/hardening.oci.tar" \
+            --output "type=oci,dest=$RUNNER_TEMP/hardening.oci.tar,compression=gzip,force-compression=true" \
             --provenance=mode=min --sbom=true \
             --metadata-file "$RUNNER_TEMP/build-metadata.json" \
             add-ons/ps5-mqtt
@@ -107,11 +108,32 @@ jobs:
             echo "No image published; attestations are unsigned."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Runtime SCA and local container scan
+      - name: Runtime NPM SCA
+        id: npm_sca
+        if: ${{ !cancelled() && steps.oci.outcome == 'success' }}
         env:
           ARCH: ${{ matrix.arch }}
         run: |
-          bash scripts/collect-security-evidence.sh "$RUNNER_TEMP/security-evidence" "$RUNNER_TEMP/verified-oci" "$ARCH" "$RUNNER_TEMP/security-diagnostics"
+          bash scripts/collect-security-evidence.sh "$RUNNER_TEMP/security-evidence" "$RUNNER_TEMP/verified-oci" "$ARCH" "$RUNNER_TEMP/npm-diagnostics"
+
+      - name: Independent Trivy OCI scan
+        id: trivy_scan
+        if: ${{ !cancelled() && steps.oci.outcome == 'success' }}
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash scripts/scan-security-oci.sh "$RUNNER_TEMP/security-evidence" "$RUNNER_TEMP/verified-oci" "$ARCH" "$RUNNER_TEMP/trivy-diagnostics"
+
+      - name: Record independent diagnostic outcomes
+        if: always()
+        env:
+          OCI_OUTCOME: ${{ steps.oci.outcome }}
+          NPM_OUTCOME: ${{ steps.npm_sca.outcome }}
+          TRIVY_OUTCOME: ${{ steps.trivy_scan.outcome }}
+        run: |
+          if [ -d "$RUNNER_TEMP/security-evidence" ]; then
+            printf 'oci=%s\nnpm_sca=%s\ntrivy_scan=%s\n' "$OCI_OUTCOME" "$NPM_OUTCOME" "$TRIVY_OUTCOME" >> "$RUNNER_TEMP/security-evidence/diagnostic-status.txt"
+          fi
 
       - name: Checksum security evidence
         if: always()

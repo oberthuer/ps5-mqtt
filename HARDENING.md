@@ -137,3 +137,19 @@ add secrets to these diagnostics. The evidence upload may be partial
 on failure; check job status and diagnostic status before interpreting
 a missing report as a clean scan. Runtime pinning and remediation are
 separate patches; no deployment is authorized by a successful build.
+
+## Hardening patch 3a.1: independent diagnostics
+
+Run #4 built and verified both OCI images, but Skopeo could not
+convert zstd-compressed layers for the local Docker daemon. Force gzip
+compression on all exported OCI image layers, including inherited
+layers, without changing application or runtime package definitions.
+
+Run NPM SCA and Trivy in separate workflow steps. Each requires a
+successful OCI verification but does not depend on the other diagnostic
+step succeeding. The Trivy step reads the verified OCI layout directly;
+it does not import an image into Docker. Diagnostic failures still fail
+the job. Record both step outcomes and retain available allowlisted
+reports and checksums even if a diagnostic step fails. A missing report
+is not a clean scan. Runtime resolution remains dynamic, so the new
+baseline need not match run #4 byte for byte.
