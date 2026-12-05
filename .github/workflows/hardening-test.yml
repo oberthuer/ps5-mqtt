@@ -1,0 +1,104 @@
+name: Hardening test build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - hardening/v1.9.4
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hardening-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'oberthuer/ps5-mqtt' &&
+      github.ref == 'refs/heads/hardening/v1.9.4' &&
+      (github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[hardening-test]'))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            ha_arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            ha_arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Regression tests (no credentials or devices)
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash scripts/test-hardening.sh
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.1
+
+      - name: Install locked workspace dependencies
+        run: yarn install --immutable
+
+      - name: Upstream checks
+        run: |
+          yarn format/check
+          yarn typecheck
+          yarn lint
+          yarn test/unit
+          yarn test/e2e
+
+      - name: Build and package application
+        run: |
+          yarn build
+          PREPARE_ONLY=1 SKIP_BUILD=1 yarn workspace @ps5-mqtt/server package
+          cp add-ons/common/{Dockerfile,build.yaml,.dockerignore,run.sh} add-ons/ps5-mqtt/
+          mkdir -p add-ons/ps5-mqtt/ps5-mqtt/server
+          cp -R ps5-mqtt/server/.packaged add-ons/ps5-mqtt/ps5-mqtt/server/.packaged
+
+      - name: Build local OCI archive, never push
+        env:
+          ARCH: ${{ matrix.arch }}
+          HA_ARCH: ${{ matrix.ha_arch }}
+        run: |
+          set -euo pipefail
+          base="ghcr.io/home-assistant/$HA_ARCH-base:3.21"
+          inspection=$(docker buildx imagetools inspect "$base")
+          digest=$(awk '/^Digest:/ {print $2; exit}' <<< "$inspection")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "Base image: $base@$digest"
+          docker buildx create --name hardening-test --driver docker-container --use
+          trap 'docker buildx rm hardening-test' EXIT
+          docker buildx build \
+            --platform "linux/$ARCH" \
+            --build-arg "BUILD_FROM=$base@$digest" \
+            --label "org.opencontainers.image.source=https://github.com/oberthuer/ps5-mqtt" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=1.9.4-test-$GITHUB_SHA" \
+            --tag "local/ps5-mqtt-hardened:1.9.4-test-$GITHUB_SHA" \
+            --output "type=oci,dest=$RUNNER_TEMP/hardening.oci.tar" \
+            --provenance=mode=min --sbom=true \
+            --metadata-file "$RUNNER_TEMP/build-metadata.json" \
+            add-ons/ps5-mqtt
+          python3 scripts/check-hardening-oci.py "$RUNNER_TEMP/hardening.oci.tar" "$ARCH" "$GITHUB_SHA"
+          {
+            echo "### Hardening test build ($ARCH)"
+            echo "Source: $GITHUB_SHA"
+            echo "Base: $base@$digest"
+            echo "Local OCI archive checksum:"
+            sha256sum "$RUNNER_TEMP/hardening.oci.tar"
+            echo "No image published; attestations are unsigned."
+          } >> "$GITHUB_STEP_SUMMARY"

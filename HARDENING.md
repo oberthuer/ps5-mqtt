@@ -54,3 +54,56 @@ This patch does not change host networking, MQTT authorization,
 web authentication, logging, runtime user privileges, or dependency
 and image provenance. It does not establish that all dependencies are
 safe. Review those separately before production use.
+
+## Hardening patch 2: non-publishing test build
+
+The new `.github/workflows/hardening-test.yml` workflow targets only
+`oberthuer/ps5-mqtt` on `hardening/v1.9.4`. Its token has read-only
+contents permission, checkout does not persist credentials, and the two
+external GitHub Actions are pinned by commit SHA. No registry login,
+package write permission, image push, image artifact upload, signing,
+release, or Home Assistant access is included.
+
+A new workflow on a non-default branch may not be dispatchable through
+the Actions UI. As an explicit alternative, push a commit whose message
+contains `[hardening-test]` on this branch to start the build (after
+enabling Actions on the fork). A normal push can create a skipped run
+but does not run the build job. Do not open a same-repository PR solely
+to trigger tests: the inherited CI may publish a standalone PR image.
+
+The regression test (`bash scripts/test-hardening.sh`) parses both
+manifests and exercises the real startup script with synthetic Bashio
+and node stubs, checking the effective umask and file/directory modes.
+It never connects to MQTT or a console. The workflow also runs upstream
+checks and builds both native Linux architectures (amd64 and arm64).
+It reuses the upstream packaging step and Dockerfile, resolves the base
+image tag to a digest at build time, and exports an ephemeral OCI
+archive with BuildKit provenance and an SPDX SBOM. The archive checker
+verifies the embedded startup script, source/revision labels and
+attestation linkage to the platform image digest. Digests and the local
+archive checksum are recorded in the workflow log/summary; the archive
+and attestations are not uploaded or published.
+
+### Image identity and provenance
+
+- Local test tag: `local/ps5-mqtt-hardened:1.9.4-test-<full-commit-sha>`.
+- Proposed future registry repository:
+  `ghcr.io/oberthuer/ps5-mqtt-hardened`.
+- Proposed future release version: `1.9.4-hardened.1` (distinct from
+  upstream); use the exact same version in the Home Assistant manifest
+  and registry tag, and a distinct add-on slug. Confirm version handling
+  with Supervisor before release.
+- The current manifests intentionally still refer to the upstream image.
+  Neither the proposed registry repository nor release version exists
+  as a deployment artifact as part of this patch.
+- BuildKit attestations in the local archive are unsigned evidence, not
+  independent verification of builder identity. Future publication should
+  use immutable image digests, verify the expected source revision and
+  builder workflow, and sign/verify the published multi-arch digest.
+
+This test build is not fully reproducible: upstream still installs a
+global unpinned Playactor package, uses runtime npm install, and resolves
+OS packages, BuildKit and its SBOM generator at build time. The base
+digest is resolved per run, not pinned in source. Review and pin these
+inputs, scan the image/SBOM, and assess logs, MQTT ACLs and web exposure
+before production. No functional PS5 test is part of this workflow.
