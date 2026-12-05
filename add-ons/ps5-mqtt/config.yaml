@@ -18,8 +18,6 @@ ports:
   8645/tcp: null
 ports_description:
   8645/tcp: PS5 MQTT Web Interface
-map:
-  - config:rw
 options:
   mqtt: {}
   logger: "@ha:ps5:*"

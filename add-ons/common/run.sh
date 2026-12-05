@@ -1,7 +1,10 @@
 #!/usr/bin/env bashio
 
+# Restrict permissions on newly created credential files.
+umask 077
+
 export CONFIG_PATH="/data/options.json"
-export CREDENTIAL_STORAGE_PATH="/config/ps5-mqtt/credentials.json"
+export CREDENTIAL_STORAGE_PATH="/data/credentials.json"
 
 if bashio::config.is_empty 'mqtt' && bashio::var.has_value "$(bashio::services 'mqtt')"; then
     export MQTT_HOST="$(bashio::services 'mqtt' 'host')"
